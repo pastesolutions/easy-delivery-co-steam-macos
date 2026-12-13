@@ -17,8 +17,9 @@ The repository contains build tools, tests, and documentation. The scripts proce
 
 ## Setup
 
-1. Extract the project and copy the entire Windows game folder into it. The script looks for `EasyDeliveryCo.exe` and `EasyDeliveryCo_Data` to locate the game.
-2. Install the Xcode Command Line Tools, Python 3.10 or later, and LZ4. The second command requires [Homebrew](https://brew.sh/).
+1. Download the builder ZIP (`easy-delivery-co-macos-builder-v*.zip`) under **Assets** in the [latest release](https://github.com/pastesolutions/easy-delivery-co-steam-macos/releases/latest) and extract it.
+2. Copy the entire Windows game folder into the extracted folder alongside `build.sh`. The script looks for `EasyDeliveryCo.exe` and `EasyDeliveryCo_Data` to locate the game.
+3. Install the Xcode Command Line Tools, Python 3.10 or later, and LZ4. The second command requires [Homebrew](https://brew.sh/).
 
 ```sh
 xcode-select --install

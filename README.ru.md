@@ -17,8 +17,9 @@
 
 ## Подготовка
 
-1. Распакуйте проект и скопируйте в него всю папку игры. Скрипт найдёт её по `EasyDeliveryCo.exe` и `EasyDeliveryCo_Data`.
-2. Установите инструменты Apple, Python 3.10+ и LZ4. Для второй команды нужен [Homebrew](https://brew.sh/).
+1. Скачайте [последний релиз](https://github.com/pastesolutions/easy-delivery-co-steam-macos/releases/latest). В разделе **Assets** выберите архив сборщика `easy-delivery-co-macos-builder-v*.zip` и распакуйте его.
+2. Скопируйте всю папку Windows-версии игры в распакованную папку рядом с `build.sh`. Скрипт найдёт игру по `EasyDeliveryCo.exe` и `EasyDeliveryCo_Data`.
+3. Установите инструменты Apple, Python 3.10+ и LZ4. Для второй команды нужен [Homebrew](https://brew.sh/).
 
 ```sh
 xcode-select --install
