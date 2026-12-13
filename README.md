@@ -62,6 +62,8 @@ On subsequent builds, press Enter to keep your previous choice. Switching modes 
 
 In Steam mode, the launcher checks that Steam is running and the active account has a license for Easy Delivery Co. on every launch. If either check fails, the Steam save folder is unavailable, or `steam_autocloud.vdf` identifies a different account, the launcher stops before reading any save slots. It never switches to local saves automatically. In local mode, the launcher skips these checks. The license requirement still applies.
 
+If the Steam account marker is damaged, wait for Steam Cloud to sync and try again. If the marker is missing, the launcher compares the active account with the most recent backup. A mismatch blocks access to existing slots. If ownership is unknown, the launcher asks for confirmation.
+
 ## Launch
 
 ### From Finder or a non-Steam shortcut

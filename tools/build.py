@@ -9,7 +9,7 @@ from icon import make_icon
 from pathlib import Path
 import subprocess,shutil,plistlib,os
 
-LAUNCHER_VERSION = ".6"
+LAUNCHER_VERSION = ".7"
 steam=Path.home()/'Library/Application Support/Steam'
 runtime=Path(os.environ.get('EDC_RUNTIME', '.')).resolve()/'Contents'
 app=root/'dist'/'Easy Delivery Co (ARM64).app'
@@ -22,7 +22,7 @@ def run(*a):
 def copy(a,b):
     b.parent.mkdir(parents=True,exist_ok=True)
     if a.is_dir():
-        shutil.copytree(a,b,dirs_exist_ok=True)
+        shutil.copytree(a,b,dirs_exist_ok=True,ignore=shutil.ignore_patterns('.DS_Store','._*'))
     else:
         shutil.copy2(a,b)
 

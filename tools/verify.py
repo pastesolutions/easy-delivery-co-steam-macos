@@ -12,7 +12,7 @@ POST={74:('Bloom',6),76:('LutBuilderLdr',1),83:('FinalPost',96),
 def compile_metal(work, sources):
     payload=b''.join(pack(len(src))+src for src in sorted(sources))+pack(0)
     # Exact set of 1,599 MSL programs previously tested on M1 Pro for 24063168.
-    if hashlib.sha256(payload).hexdigest()=='4c90e70d4ab4f7047eed87c35d75bc43cd8068bc6cc68fdb86b3e0ab01e73afd':
+    if hashlib.sha256(payload).hexdigest()=='6db96339ee13619bc2d84af26d4e236e8c86b402c2d9b12596bdac063aaf99c1':
         print('Все 1599 программ Metal совпали с проверенной сборкой 24063168.')
         return
     checker=work/'check_metal'
@@ -57,6 +57,13 @@ def verify(app=app, metal_work=None):
                 assert symbol + b'\0' not in launcher, api
     for path in binaries:
         run('lipo',path,'-verify_arch','arm64')
+    if mode and int(info['CFBundleVersion'].split('.')[-1]) >= 7:
+        mono = app/'Contents/Frameworks/libmonobdwgc-2.0.dylib'
+        symbols = set(subprocess.check_output(['nm', '-arch', 'arm64', '-gU', mono]).split())
+        for api in ('image_loaded', 'class_from_name', 'class_get_method_from_name', 'runtime_invoke',
+                    'domain_get', 'string_new', 'object_unbox', 'gchandle_new', 'gchandle_get_target',
+                    'gchandle_free'):
+            assert ('_mono_'+api).encode() in symbols, 'Mono не поддерживает ' + api
     checked_profile=False
     totals=Counter()
     sources=set()

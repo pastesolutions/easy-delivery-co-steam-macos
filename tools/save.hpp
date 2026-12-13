@@ -57,13 +57,26 @@ static Slots inspect(const fs::path& dir) {
     return files;
 }
 
+static bool validAccount(const string& id) {
+    return !id.empty() && id.front()!='0' && id.size()<=10 &&
+           id.find_first_not_of("0123456789")==string::npos &&
+           (id.size()<10 || id<="4294967295");
+}
+
 static string accountAt(const fs::path& folder) {
-    std::ifstream marker(folder/"steam_autocloud.vdf");
-    string key,id;
-    while (marker>>key && key!="\"accountid\"") {}
-    if (!(marker>>std::quoted(id)) || id.empty() || id.size()>10 ||
-        id.find_first_not_of("0123456789")!=string::npos || id=="0") return {};
-    return id;
+    const auto path=folder/"steam_autocloud.vdf";
+    const auto status=fs::symlink_status(path);
+    if (!fs::exists(status)) return {};
+    if (fs::is_regular_file(status) && fs::file_size(path)<=65536) {
+        std::ifstream marker(path);
+        string key,id;
+        while (marker>>key) {
+            if (key!="\"accountid\"") continue;
+            if (marker>>std::quoted(id) && validAccount(id)) return id;
+            break;
+        }
+    }
+    throw std::runtime_error("Не удалось прочитать владельца сохранений Steam. Дождитесь синхронизации и повторите запуск.");
 }
 
 static string stamp(const fs::path& f) {
@@ -93,7 +106,16 @@ class SaveSession {
     int lock=-1;
     const bool isolated;
     bool tracking=false;
-    string owner;
+    // Keep the observed marker separate from the verified account used for backups.
+    string marker, owner;
+    struct stat cloudDir{};
+
+    bool sameCloud() const {
+        struct stat now{};
+        return !lstat(cloud.c_str(),&now) && S_ISDIR(now.st_mode) &&
+               now.st_dev==cloudDir.st_dev && now.st_ino==cloudDir.st_ino &&
+               accountAt(cloud)==marker;
+    }
     struct Change { string file, hash; bool replace; };
 
     void backup(const fs::path& src,const Slots& files) const {
@@ -110,11 +132,11 @@ class SaveSession {
                 exchange(tmp/name,out,RENAME_EXCL);
                 fs::remove(tmp);
             }
-            if (digest(out)!=sha) throw std::runtime_error("Повреждена копия " + out.string());
+            if (fs::hard_link_count(out)!=1 || digest(out)!=sha) throw std::runtime_error("Повреждена копия " + out.string());
         }
     }
 
-    // Only the most recently attached Steam profile is offered on loss of its directory.
+    // The index belongs to the last account that attached this folder.
     void remember(const Slots& files) const {
         auto tmp=tempDir(backups);
         std::ofstream out(tmp/"index");
@@ -128,14 +150,19 @@ class SaveSession {
 
     Slots previous(string& id) const {
         Slots files;
-        std::ifstream list(backups/"last-steam");
-        if (!(list>>id)) return files;
+        auto index=backups/"last-steam";
+        auto status=fs::symlink_status(index);
+        if (!fs::exists(status)) return files;
+        if (!fs::is_regular_file(status) || fs::file_size(index)>4096)
+            throw std::runtime_error("Не удалось проверить список резервных копий.");
+        std::ifstream list(index);
+        if (!(list>>id)) throw std::runtime_error("Пустой список резервных копий.");
         if (id=="-") id.clear();
-        else if (id.size()>10 || id.find_first_not_of("0123456789")!=string::npos)
+        else if (!validAccount(id))
             throw std::runtime_error("Не удалось проверить владельца копии.");
         string sha,name;
         while (list>>sha) {
-            if (!(list>>name) || !slotName(name) || sha.size()!=64 ||
+            if (!(list>>name) || files.count(name) || !slotName(name) || sha.size()!=64 ||
                 sha.find_first_not_of("0123456789abcdef")!=string::npos)
                 throw std::runtime_error("Повреждён список резервных копий.");
             files[name]=sha;
@@ -153,7 +180,7 @@ class SaveSession {
                 fs::copy_file(backups/c.hash/c.file,tmp/c.file);
                 if (digest(tmp/c.file)!=c.hash) throw std::runtime_error("Ошибка переноса сохранения.");
             }
-            if (accountAt(cloud)!=owner || inspect(cloud)!=remote)
+            if (!sameCloud() || inspect(cloud)!=remote)
                 throw std::runtime_error("Steam обновил профиль. Запустите игру ещё раз.");
             for (const auto& c:pending) {
                 exchange(tmp/c.file,cloud/c.file,c.replace?RENAME_SWAP:RENAME_EXCL);
@@ -188,7 +215,7 @@ public:
     ~SaveSession() { if (lock>=0) close(lock); }
 
     bool prepare(const Ask& ask, const string& activeAccount={}) {
-        if (isolated && (fs::is_symlink(local.parent_path()) || fs::is_symlink(local)))
+        if (fs::is_symlink(local.parent_path()) || (isolated && fs::is_symlink(local)))
             throw std::runtime_error("Локальная папка не должна быть ссылкой.");
         if (fs::is_symlink(backups)) throw std::runtime_error("Неожиданная ссылка в папке копий.");
         fs::create_directories(backups);
@@ -213,16 +240,26 @@ public:
             throw std::runtime_error("Проверьте папку Steam " + cloud.string());
         if (!fs::is_directory(cloud))
             throw std::runtime_error("Нет папки сохранений Steam. Запустите Windows-версию через Steam или соберите игру с локальными сохранениями.");
-        owner=accountAt(cloud);
-        if (!owner.empty() && !activeAccount.empty() && owner!=activeAccount)
+        if (lstat(cloud.c_str(),&cloudDir) || !S_ISDIR(cloudDir.st_mode))
+            throw std::runtime_error("Папка Steam изменилась. Повторите запуск.");
+        marker=accountAt(cloud);
+        owner=marker.empty()?activeAccount:marker;
+        if (!activeAccount.empty() && owner!=activeAccount)
             throw std::runtime_error("Папка сохранений принадлежит другому аккаунту Steam. Проверьте аккаунт и дождитесь синхронизации Steam Cloud.");
         const bool hasLocal=!linked && fs::exists(local);
         const auto mac=hasLocal?inspect(local):Slots{};
         const auto remote=inspect(cloud);
-        backup(local,mac);
-        backup(cloud,remote);
         string lastId;
         auto last=previous(lastId);
+        if (marker.empty() && !activeAccount.empty() && !remote.empty()) {
+            if (!lastId.empty() && lastId!=activeAccount)
+                throw std::runtime_error("Сохранения другого аккаунта без метки Steam. Дождитесь синхронизации в библиотеке Steam.");
+            if (lastId.empty() && ask("Неизвестный владелец сохранений",
+                    "Steam не указал владельца файлов. Открыть их с текущим аккаунтом № "+activeAccount+"?",
+                    "Открыть","")!=1) throw Cancelled{};
+        }
+        backup(local,mac);
+        backup(cloud,remote);
         const string label=owner.empty()?"Steam (аккаунт неизвестен)":"Steam № "+owner;
         if (linked && !lastId.empty() && owner!=lastId &&
             ask("Изменился профиль Steam","Ранее — "+lastId+". Сейчас — "+label+
@@ -232,7 +269,7 @@ public:
         // Never consult another account's cache or silently resurrect deleted slots.
         auto cache=steam/"userdata"/owner/"3293010/ac/WinAppDataLocalLow/SamC/EasyDeliveryCo";
         Slots cached;
-        if (!owner.empty() && remote.empty() && mac.empty()) {
+        if (!marker.empty() && remote.empty() && mac.empty()) {
             cached=inspect(cache);
             if (!cached.empty()) {
                 backup(cache,cached);
@@ -242,7 +279,7 @@ public:
                 if (choice==1) for (const auto& [name,hash]:cached) pending.push_back({name,hash,false});
             }
         }
-        if (linked && remote.empty() && cached.empty() && !last.empty() && owner==lastId) {
+        if (linked && !owner.empty() && remote.empty() && cached.empty() && !last.empty() && owner==lastId) {
             int choice=ask("В папке Steam нет сохранений",label+"\nПроверьте синхронизацию. Можно вернуть предыдущую копию.",
                            "Восстановить","Начать заново");
             if (!choice) throw Cancelled{};
@@ -263,9 +300,9 @@ public:
         if (linked!=fs::is_symlink(local) || (linked && fs::read_symlink(local)!=cloud) ||
             (!linked && (hasLocal!=fs::exists(local) || inspect(local)!=mac)))
             throw std::runtime_error("Профиль Mac изменился. Повторите запуск.");
-        if (!linked || !pending.empty()) commit(pending,remote,linked,hasLocal);
-        else if (accountAt(cloud)!=owner || inspect(cloud)!=remote)
+        if (!sameCloud() || inspect(cloud)!=remote)
             throw std::runtime_error("Профиль Steam изменился. Повторите запуск.");
+        if (!linked || !pending.empty()) commit(pending,remote,linked,hasLocal);
         tracking=true;
         checkpoint();
         return true;
@@ -276,7 +313,7 @@ public:
             if (!fs::is_symlink(local) && fs::is_directory(local)) backup(local,inspect(local));
             return;
         }
-        if (!fs::is_directory(cloud) || accountAt(cloud)!=owner) return;
+        if (!sameCloud()) return;
         auto files=inspect(cloud);
         backup(cloud,files);
         remember(files);

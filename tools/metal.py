@@ -58,7 +58,6 @@ def emit(op,w,resources,ret):
         return 'if('+u(source(a[0]))+'.x'+cond+'0u)'+{3:'break;',13:'discard_fragment();',31:'{'}[op]
     if op==76:return 'switch('+u(source(a[0]))+'.x){'
     if op==6:return f'case {a[0][1][0]}u:'
-    if op==164:return '// Debug probe UAV output omitted.'
     dst=a[0];sat=w[0]&8192
     if op in (77,78,38):
         x=source(a[2])
@@ -69,14 +68,26 @@ def emit(op,w,resources,ret):
             if op==38:
                 assert a[0][0]==13
                 l,r='',fl(u(x)+'*'+u(y))
-            else:l,r=fl(u(x)+'/'+u(y)),fl(u(x)+'%'+u(y))
+            else:
+                # DXBC UDIV returns all bits set for a zero divisor. Avoid
+                # evaluating an undefined division even in unselected lanes.
+                def divide(operator):
+                    dividend,divisor=u(x),u(y)
+                    value=f'{dividend}{operator}max({divisor},uint4(1u))'
+                    return fl(f'select({value},uint4(0xffffffffu),{divisor}==uint4(0u))')
+                l,r=divide('/'),divide('%')
         return '{float4 z1='+ (l or 'float4(0)')+', z2='+r+';'+assign(a[0],'z1',sat)+assign(a[1],'z2',sat)+'}'
     if op in (45,46,69,72,74,109,167):
         pos=source(a[1]);tex=a[3] if op==167 else a[2]
         t=register(tex); dim=resources[t]
         if op==167:
             addr=f'({u(pos)}.x*{dim//4}u+{u(source(a[2]))}.x/4u)'
-            expr='float4('+','.join(f'{t}[{addr}+{k}]' for k in range(4))+')'
+            # Read only lanes used after swizzling. Some 56-byte records
+            # end in a single float at byte 52, not a full float4.
+            lanes={MASK.index((tex[2] or MASK)[MASK.index(c)]) for c in (dst[2] or MASK)}
+            if dim%4 or (a[2][0]==4 and (a[2][1][0]%4 or a[2][1][0]+4*(max(lanes)+1)>dim)):
+                raise ValueError('Structured load exceeds its record')
+            expr='float4('+','.join(f'{t}[{addr}+{k}]' if k in lanes else '0.0f' for k in range(4))+')'
         elif op in (45,46):
             args='uint2('+u(pos)+'.xy)'
             if dim in (8,9):args+=','+u(pos)+'.z'
@@ -108,6 +119,7 @@ def emit(op,w,resources,ret):
             raw=u(source((*q[:3],0)))
             return '(uint4(0u)-'+raw+')' if q[3] else raw
         s=fl(addend(a[1])+'+'+addend(a[2]))
+    elif op in (41,85):s=fl(u(x)+bit[op]+'('+u(y)+'&uint4(31u))')
     elif op in bit:s=fl(u(x)+bit[op]+u(y))
     elif op in comp:
         cast=si if op in (32,33,34,39) else u if op in (79,80) else str
@@ -127,15 +139,16 @@ def emit(op,w,resources,ret):
     elif op==86:s='float4('+u(x)+')'
     elif op==129:s=f'float4(1.0f)/({x})'
     elif op in (138,140):
-        mask=f'((uint4(1u)<<{u(x)})-uint4(1u))'
-        s=fl(f'({u(z)}>>{u(y)})&{mask}') if op==138 else fl(f'({u(q)}&~({mask}<<{u(y)}))|(({u(z)}&{mask})<<{u(y)})')
+        shift=f'({u(y)}&uint4(31u))'
+        mask=f'((uint4(1u)<<({u(x)}&uint4(31u)))-uint4(1u))'
+        s=fl(f'({u(z)}>>{shift})&{mask}') if op==138 else fl(f'({u(q)}&~({mask}<<{shift}))|(({u(z)}&{mask})<<{shift})')
     else: raise ValueError(op)
     return assign(dst,s,sat)
 
 @functools.lru_cache(maxsize=4096)
 
 
-def translate(dx,vs):
+def translate(dx,vs,hdr_debug=False):
     c=dict(chunks(dx)); ins=list(sig(c[b'ISGN'])); outs=list(sig(c[b'OSGN']))
     args=[];fields=[];outfields=[];init=[];finish=[];res={};lines=[];regs=set()
     attr=0
@@ -181,6 +194,11 @@ def translate(dx,vs):
             r=w[2];args.append(f'sampler s{r} [[sampler({r})]]')
         elif op==162:
             r=w[2];res[f't{r}']=w[3];args.append(f'const device float* t{r} [[buffer({r+8})]]')
+        elif op==164:
+            # The HDR diagnostics pass is the sole graphics UAV writer in this build.
+            if vs or not hdr_debug:
+                raise ValueError('Unsupported graphics UAV write outside HDRDebugView')
+            lines.append('// Debug probe UAV output omitted.')
         elif op==104:regs.update('r'+str(i) for i in range(w[1]))
         elif op==105:init.append(f'float4 x{w[1]}[{w[2]}];')
         elif op not in (95,96,98,99,100,101,103,106,156):

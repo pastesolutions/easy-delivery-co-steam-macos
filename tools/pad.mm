@@ -54,7 +54,7 @@ struct Bridge {
         static Ptr mono=nullptr;
         if(!mono)for(unsigned j=0;j<_dyld_image_count();j++){
             auto path=_dyld_get_image_name(j);
-            if(strstr(path,"/libmonobdwgc-2.0.dylib")){
+            if(path&&strstr(path,"/libmonobdwgc-2.0.dylib")){
                 mono=dlopen(path,RTLD_NOW|RTLD_NOLOAD);break;
             }
         }
@@ -103,7 +103,7 @@ struct Bridge {
             if(!value){failed=true;return;}
             int id=*static_cast<int*>(unbox(value));
             if(id<=0||id>65535){failed=true;return;}
-            device=id;
+            device=static_cast<uint16_t>(id);
             NSLog(@"EDC: Steam Controller connected to Unity as Gamepad %d",id);
         }
         State s=readPad(g);
@@ -135,20 +135,22 @@ void update(){
             }
         }
         bridge.tick(pad);
-        int ms=pad&&bridge.handle?8:500;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,ms*NSEC_PER_MSEC),dispatch_get_main_queue(),^{update();});
+        uint64_t ms=pad&&bridge.handle?8:500;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,static_cast<int64_t>(ms*NSEC_PER_MSEC)),dispatch_get_main_queue(),^{update();});
     }
 }
 }
 // Inspect only the in-process Steamworks API after the game's initialization.
 static void logOverlay(){
     bool renderer=false;
-    for(unsigned j=0;j<_dyld_image_count();j++)
-        if(strstr(_dyld_get_image_name(j),"/gameoverlayrenderer.dylib"))renderer=true;
+    for(unsigned j=0;j<_dyld_image_count();j++){
+        auto path=_dyld_get_image_name(j);
+        if(path&&strstr(path,"/gameoverlayrenderer.dylib"))renderer=true;
+    }
     NSLog(@"EDC: Steam renderer staged %d loaded %d",int(!!getenv("STEAM_DYLD_INSERT_LIBRARIES")),int(renderer));
     for(unsigned j=0;j<_dyld_image_count();j++){
         auto path=_dyld_get_image_name(j);
-        if(!strstr(path,"/libsteam_api.dylib"))continue;
+        if(!path||!strstr(path,"/libsteam_api.dylib"))continue;
         auto h=dlopen(path,RTLD_NOW|RTLD_NOLOAD);
         if(!h)return;
         auto utils=reinterpret_cast<void*(*)()>(dlsym(h,"SteamAPI_SteamUtils_v010"));

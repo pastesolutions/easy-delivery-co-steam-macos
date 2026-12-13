@@ -56,14 +56,14 @@ def inline_samplers(src, bindings):
     return src
 
 
-def convert_entry(e, samplers):
+def convert_entry(e, samplers, hdr_debug=False):
     pos=e.index(b'DXBC')
     offset=pos-38
     size=words(e[offset-4:offset])[0]
     dx=e[pos:offset+size]
     assert len(dx)==words(dx[:32])[6]
     st=stage_type[words(e[:8])[1]]
-    src,attrs=translate(dx,st==23)
+    src,attrs=translate(dx,st==23,hdr_debug)
     if samplers is not None:src=inline_samplers(src,samplers)
     rest=list(words(e[(offset+size+3)&~3:]))
     assert rest[1]==attrs
@@ -92,8 +92,9 @@ def convert_shader(obj):
     for pos,value in changes.items():w[pos]=value
     b=bytearray(4+12*len(es))
     struct.pack_into('<I',b,0,len(es))
+    hdr_debug=b'Hidden/Universal/HDRDebugView' in obj[:idx]
     for j,e in enumerate(es):
-        new=convert_entry(e,samplers.get(j)) if j in programs else e
+        new=convert_entry(e,samplers.get(j),hdr_debug) if j in programs else e
         struct.pack_into('<III',b,4+j*12,len(b),len(new),0)
         b.extend(new)
     compressed=compress(bytes(b))
@@ -112,7 +113,11 @@ def convert_asset(k,i,obj):
 def convert_all(data):
     for path in sorted(data.glob('*.assets')):
         with path.open('rb') as f:
-            if not any(k in (48,72) for k,*_ in assets(f.read(4*1024*1024))):continue
+            header=f.read(40)
+            total,base=struct.unpack_from('>QQ',header,24)
+            if total!=path.stat().st_size or not 48<=base<=total:
+                raise ValueError(f'Invalid asset header: {path.name}')
+            if not any(k in (48,72) for k,*_ in assets(header+f.read(base-40))):continue
         print('Metal:',path.name,flush=True)
         rewrite(path,convert_asset)
     print(translate.cache_info())

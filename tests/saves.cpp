@@ -144,6 +144,57 @@ int main() {
     }
     std::cout<<"active Steam account and profile mismatch OK\n";
 
+    Case unmarked(root/"missing marker");
+    fs::create_directories(unmarked.steam);
+    {
+        SaveSession session(unmarked.base);
+        assert(session.prepare({},"41"));
+        put(unmarked.steam/mainSlot,"mine");
+        session.checkpoint();
+    }
+    assert(get(unmarked.store/"last-steam").find("41\n")==0);
+    {
+        SaveSession session(unmarked.base);
+        try {
+            session.prepare([](auto,auto,auto,auto){return 1;},"42");
+            assert(false);
+        } catch (const std::runtime_error&) {}
+    }
+    assert(get(unmarked.steam/mainSlot)=="mine");
+    fs::remove(unmarked.steam/mainSlot);
+    {
+        SaveSession session(unmarked.base);
+        assert(session.prepare([](auto,auto,auto,auto){return 1;},"42"));
+        assert(!fs::exists(unmarked.steam/mainSlot));
+    }
+    for (const string bad:{"", "garbage", "\"accountid\" \"0\"", "\"accountid\" \"4294967296\""}) {
+        put(unmarked.steam/"steam_autocloud.vdf",bad);
+        unmarked.blocked();
+    }
+    Case unclaimed(root/"unclaimed");
+    put(unclaimed.steam/mainSlot,"unconfirmed");
+    try {
+        SaveSession session(unclaimed.base);
+        session.prepare([](auto,auto,auto,auto){return 0;},"41");
+        assert(false);
+    } catch (const Cancelled&) {}
+    assert(!fs::exists(unclaimed.mac) && get(unclaimed.steam/mainSlot)=="unconfirmed");
+    Case moved(root/"missing directory during import");
+    moved.marker("9");
+    put(moved.mac/mainSlot,"mac");
+    try {
+        SaveSession session(moved.base);
+        session.prepare([&](auto,auto,auto,auto){
+            fs::rename(moved.steam,moved.base/"away");
+            fs::create_directories(moved.steam);
+            moved.marker("9");
+            return 1;
+        },"9");
+        assert(false);
+    } catch(const std::runtime_error&) {}
+    assert(get(moved.mac/mainSlot)=="mac" && !fs::exists(moved.steam/mainSlot));
+    std::cout<<"unmarked Steam profiles, malformed markers and replaced folders OK\n";
+
     Case d(root/"account");
     d.marker("1");
     put(d.cache("2")/mainSlot,"other");

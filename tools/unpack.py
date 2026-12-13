@@ -8,6 +8,8 @@ root = Path(__file__).resolve().parents[1]
 lz4 = C.CDLL(os.environ.get('EDC_LZ4', '/opt/homebrew/opt/lz4/lib/liblz4.dylib'))
 
 def decode(raw, size, flags):
+    if not 0<=size<=0x7fffffff or len(raw)>0x7fffffff:
+        raise ValueError('Block exceeds LZ4 size limit')
     kind = flags & 63
     if kind == 0 and size == len(raw):
         return raw
@@ -46,12 +48,17 @@ def unpack(target, src):
         if flags & 512:
             f.seek((f.tell()+15)&~15)
         data = bytearray()
+        if sum(c for _,c,_ in blocks)!=total-f.tell():
+            raise ValueError('UnityFS block sizes do not match the archive')
         for u,c,k in blocks:
             data.extend(decode(f.read(c),u,k))
         for off,n,kind,name in nodes:
-            path = (target / name).resolve()
-            if not path.is_relative_to(target.resolve()) or off+n>len(data):
+            relative=Path(name)
+            path = (target / relative).resolve()
+            if (not name or relative.is_absolute() or '..' in relative.parts or
+                    not path.is_relative_to(target.resolve()) or off+n>len(data)):
                 raise ValueError(name)
             path.parent.mkdir(exist_ok=True,parents=True)
-            path.write_bytes(memoryview(data)[off:off+n])
+            with path.open('xb') as output:
+                output.write(memoryview(data)[off:off+n])
             print(name,n)

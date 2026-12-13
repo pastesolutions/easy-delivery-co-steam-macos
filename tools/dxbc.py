@@ -3,16 +3,30 @@ from programs import words
 
 
 def chunks(dx):
-    for o in words(dx[32:32+4*words(dx[:32])[7]]):
-        yield dx[o:o+4],dx[o+8:o+8+words(dx[o:o+8])[1]]
+    if len(dx)<32 or dx[:4]!=b'DXBC':
+        raise ValueError('Invalid DXBC header')
+    size,count=words(dx[24:32])
+    if size!=len(dx) or 32+4*count>size:
+        raise ValueError('Invalid DXBC size or chunk count')
+    for o in words(dx[32:32+4*count]):
+        if o<32+4*count or o+8>size:
+            raise ValueError('Invalid DXBC chunk offset')
+        end=o+8+words(dx[o+4:o+8])[0]
+        if end>size:
+            raise ValueError('Truncated DXBC chunk')
+        yield dx[o:o+4],dx[o+8:end]
 
 
 def instructions(dx):
     for tag,d in chunks(dx):
         if tag in (b'SHDR',b'SHEX'):
             w=words(d); i=2
+            if len(d)%4 or len(w)<2 or w[1]!=len(w):
+                raise ValueError('Invalid DXBC instruction stream')
             while i<len(w):
-                length=(w[i]>>24)&127 or w[i+1]
+                length=(w[i]>>24)&127
+                if not length and w[i]&2047==53 and i+1<len(w):
+                    length=w[i+1]
                 if not 0 < length <= len(w)-i:
                     raise ValueError('Invalid DXBC instruction size')
                 yield w[i]&2047,w[i:i+length]
@@ -30,8 +44,9 @@ def swiz(mask):
     return ''.join(c for i,c in enumerate('xyzw') if mask>>i&1)
 
 
-def operand(it):
-    h=next(it);t=(h>>12)&255
+def operand(it, h=None):
+    if h is None:h=next(it)
+    t=(h>>12)&255
     mod=(next(it)>>6)&255 if h>>31 else 0
     kind=(h>>2)&3
     if kind==0: sw=swiz((h>>4)&15)
@@ -50,11 +65,14 @@ def operand(it):
 
 
 def parse(w):
-    it=iter(w);h=next(it);ext=[]
-    while h>>31:
-        h=next(it);ext.append(h)
-    a=[]
-    while True:
-        try:a.append(operand(it))
-        except StopIteration:break
+    it=iter(w)
+    try:
+        h=next(it);ext=[]
+        while h>>31:
+            h=next(it);ext.append(h)
+        a=[]
+        for header in it:
+            a.append(operand(it,header))
+    except StopIteration as exc:
+        raise ValueError('Truncated DXBC operand') from exc
     return a,ext

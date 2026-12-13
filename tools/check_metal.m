@@ -21,6 +21,7 @@ int main(void) {
                     return 3;
                 }
                 total++;
+                if (total%100==0) fprintf(stderr,"Metal: %u OK\n",total);
             }
         }
         printf("Metal (%s): %u OK\n",device.name.UTF8String,total);

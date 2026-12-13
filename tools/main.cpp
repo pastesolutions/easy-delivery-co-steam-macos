@@ -25,8 +25,10 @@ static void steamOverlay(){
     std::string path;
     while(std::getline(paths,path,':')){
         if(!fs::equivalent(path,renderer,ec))continue;
-        for(uint32_t i=0;i<_dyld_image_count();i++)
-            if(fs::equivalent(_dyld_get_image_name(i),renderer,ec))return;
+        for(uint32_t i=0;i<_dyld_image_count();i++){
+            auto image=_dyld_get_image_name(i);
+            if(image && fs::equivalent(image,renderer,ec))return;
+        }
         if(!dlopen(renderer.c_str(),RTLD_NOW|RTLD_GLOBAL))
             fprintf(stderr,"Steam overlay: %s\n",dlerror());
         return;
@@ -100,8 +102,9 @@ int main(int argc, const char **argv) {
     // Steam appends the original Windows launch command. Never pass it to Unity.
     if(fromSteam)argc=1;
     std::vector<const char*> args(argv,argv+argc);
+    std::error_code ec;
     if(!fs::exists(fs::path(getenv("HOME"))/"Library/Preferences"/
-                   (localOnly?"local.SamC.EasyDeliveryCo.local.plist":"local.SamC.EasyDeliveryCo.plist")))
+                   (localOnly?"local.SamC.EasyDeliveryCo.local.plist":"local.SamC.EasyDeliveryCo.plist"),ec) && !ec)
         args.insert(args.end(), {"-screen-fullscreen","0","-screen-width","1152","-screen-height","720"});
     args.insert(args.end(), {"-force-metal","--burst-disable-compilation",nullptr});
     return PlayerMain(int(args.size()-1),args.data());

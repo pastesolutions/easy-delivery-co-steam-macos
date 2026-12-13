@@ -6,8 +6,10 @@ from unpack import read, string
 
 def assets(d):
     f=io.BytesIO(d)
-    f.seek(32)
-    base, = read(f,'>Q')
+    f.seek(24)
+    total,base = read(f,'>QQ')
+    if not 48<=base<=total:
+        raise ValueError('Invalid serialized file header')
     f.seek(48)
     version=string(f)
     platform,tree,n=read(f,'<i?i')
@@ -17,10 +19,15 @@ def assets(d):
         kind,_,idx=read(f,'<i?h')
         f.read(32 if kind==114 else 16)
         types.append(kind)
-    for _ in range(read(f,'<i')[0]):
+    count,=read(f,'<i')
+    if count<0 or f.tell()+24*count>base:
+        raise ValueError('Invalid Unity object count')
+    for _ in range(count):
         f.seek((f.tell()+3)&~3)
         pos=f.tell()
         id,off,size,t=read(f,'<qQIi')
+        if not 0<=t<len(types) or base+off+size>total or f.tell()>base:
+            raise ValueError(f'Invalid Unity object {id}')
         yield types[t],id,base+off,size,pos
 
 
@@ -30,7 +37,9 @@ def name(obj):
 
 def rewrite(path, convert):
     d=path.read_bytes()
-    base=struct.unpack_from('>Q',d,32)[0]
+    total,base=struct.unpack_from('>QQ',d,24)
+    if total!=len(d):
+        raise ValueError(f'Truncated serialized file: {path.name}')
     out=bytearray(d[:base])
     for kind,oid,offset,size,pos in assets(d):
         obj=convert(kind,oid,d[offset:offset+size])
