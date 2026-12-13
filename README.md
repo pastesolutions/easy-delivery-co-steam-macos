@@ -55,7 +55,7 @@ On the first build, enter `1` or `2` at the Russian-language prompt in Terminal.
 
 | Option | Save location | Command |
 | --- | --- | --- |
-| 1. Local (Локально) | Separate profile in `~/Library/Application Support/SamC/EasyDeliveryCo Local` | `sh build.sh --saves local` |
+| 1. Local | Separate profile in `~/Library/Application Support/SamC/EasyDeliveryCo Local` | `sh build.sh --saves local` |
 | 2. Steam | Shared with the Windows version under `compatdata/3293010` | `sh build.sh --saves steam` |
 
 On subsequent builds, press Enter to keep your previous choice. Switching modes does not transfer progress between profiles.
